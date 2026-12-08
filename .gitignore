@@ -30,3 +30,16 @@ release/
 Thumbs.db
 .vscode/
 .idea/
+
+# Android（签名文件与口令绝不入库）
+.gradle/
+android/.gradle/
+android/**/build/
+android/.kotlin/
+local.properties
+keystore.properties
+*.jks
+*.keystore
+*.apk
+*.aab
+.cxx/

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""数据目录：优先 %LOCALAPPDATA%\\AShareEagle，不可写时依次回退到程序目录 data\\、系统临时目录"""
+"""数据目录：ASHARE_DATA（安卓等宿主指定）> %LOCALAPPDATA%\\AShareEagle > 程序目录 data\\ > 系统临时目录"""
 import os
 import sys
 import tempfile
@@ -22,6 +22,8 @@ def _pick():
     cands = [os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "AShareEagle"),
              os.path.join(base, "data"),
              os.path.join(tempfile.gettempdir(), "AShareEagle")]
+    if os.environ.get("ASHARE_DATA"):
+        cands.insert(0, os.environ["ASHARE_DATA"])
     for d in cands:
         if _writable(d):
             return d, True

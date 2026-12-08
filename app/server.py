@@ -16,7 +16,7 @@ import potential as PT
 import calendar_cn as cal
 from hub import Hub, log, limit_state, is_st
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 
 
 _SYM_RE = __import__("re").compile(r"^(sh|sz|bj)\d{6}$")
@@ -42,6 +42,8 @@ def _int(q, k, dflt, lo, hi):
 
 
 def res_dir():
+    if os.environ.get("ASHARE_WEB"):
+        return os.environ["ASHARE_WEB"]
     base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
     return os.path.join(base, "web")
 
@@ -139,6 +141,25 @@ def api_lhb(q):
         x["phases"] = a["phases"] if a else []
         out.append(x)
     return dict(date=d, rows=out)
+
+
+_DATE_RE = __import__("re").compile(r"^20\d{2}-\d{2}-\d{2}$")
+
+
+def api_lhb_detail(q):
+    sym = _sym(q)
+    date = (q.get("date") or "").strip()
+    ld, lrows = HUB.lhb()
+    if not _DATE_RE.match(date):
+        date = ld or ""
+    if not _DATE_RE.match(date):
+        raise ValueError("bad date")
+    code = sym[2:]
+    r = HUB.lhb_detail(code, date)
+    row = next((x for x in (lrows or []) if x["code"] == code), None) if date == ld else None
+    a = (HUB.scan.get("results") or {}).get(sym)
+    return dict(symbol=sym, code=code, date=date, row=row, groups=r["groups"], history=r["history"],
+                score=a["score"] if a else None, phases=a["phases"] if a else [])
 
 
 def api_search(q):
@@ -306,7 +327,8 @@ def api_alerts(q):
     return dict(alerts=HUB.alerts, flow=HUB.index_flow)
 
 
-GET = {"/api/home": api_home, "/api/rank": api_rank, "/api/lhb": api_lhb, "/api/search": api_search,
+GET = {"/api/home": api_home, "/api/rank": api_rank, "/api/lhb": api_lhb, "/api/lhb_detail": api_lhb_detail,
+       "/api/search": api_search,
        "/api/stock": api_stock, "/api/kline": api_kline, "/api/minline": api_minline, "/api/boards": api_boards,
        "/api/board": api_board, "/api/scan": lambda q: dict(scan=scan_status()),
        "/api/settings": lambda q: dict(settings=HUB.settings.get()), "/api/alerts": api_alerts,

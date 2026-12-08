@@ -1,4 +1,73 @@
 /* 鹰眼 · A股看盘选股 前端 */
+/* 兼容老 WebView（如 Android 9 出厂 Chrome 69）：不支持 flex 布局的 gap 时，用外边距模拟。新内核下不执行。 */
+(function flexGapShim() {
+  const t = document.createElement('div');
+  t.style.cssText = 'display:flex;flex-direction:column;row-gap:1px;position:absolute;visibility:hidden';
+  t.appendChild(document.createElement('div')); t.appendChild(document.createElement('div'));
+  document.documentElement.appendChild(t);
+  const ok = t.scrollHeight === 1; t.remove();
+  if (ok) return;
+  document.documentElement.classList.add('no-flexgap');
+  const sels = new Set();
+  const walk = rules => { for (const r of rules) { if (r.cssRules) walk(r.cssRules); else if (r.style && (r.style.gap || r.style.columnGap || r.style.rowGap || r.style.gridGap)) sels.add(r.selectorText); } };
+  for (const sh of document.styleSheets) { try { walk(sh.cssRules); } catch (e) { /* 跨源样式表 */ } }
+  const sel = Array.from(sels).filter(Boolean).join(',');
+  if (!sel) return;
+  const px = v => parseFloat(v) || 0;
+  const SIDES = ['marginLeft', 'marginTop', 'marginRight', 'marginBottom'];
+  // 每个子元素首次遇到时记录"原本就有外边距"的方向（如 margin-left:auto），之后不再读取自己写过的值，保证结果稳定、不来回跳
+  const own = new WeakMap();
+  const ownOf = c => {
+    let o = own.get(c);
+    if (!o) { const s = getComputedStyle(c); o = {}; SIDES.forEach(k => { o[k] = !!(c.style[k] || px(s[k])); }); own.set(c, o); }
+    return o;
+  };
+  let pending = false;
+  const apply = () => {
+    pending = false;
+    let boxes; try { boxes = document.querySelectorAll(sel); } catch (e) { return; }
+    const plan = [];
+    // 先统一读取（不写入），避免读写交错引起反复重排
+    boxes.forEach(b => {
+      const cs = getComputedStyle(b);
+      if (cs.display !== 'flex' && cs.display !== 'inline-flex') return;
+      const cg = px(cs.columnGap), rg = px(cs.rowGap);
+      const col = cs.flexDirection.indexOf('column') === 0, wrap = cs.flexWrap !== 'nowrap';
+      let first = true;
+      for (const c of b.children) {
+        const o = ownOf(c);
+        const ccs = getComputedStyle(c);
+        const want = {};
+        if (ccs.display !== 'none' && ccs.position !== 'absolute' && ccs.position !== 'fixed' && (cg || rg)) {
+          if (wrap) { if (cg) want.marginRight = cg; if (rg) want.marginBottom = rg; }
+          else if (!first) { if (col) { if (rg) want.marginTop = rg; } else if (cg) want.marginLeft = cg; }
+          first = false;
+        }
+        plan.push([c, o, want]);
+      }
+    });
+    plan.forEach(([c, o, want]) => {
+      SIDES.forEach(k => {
+        if (o[k]) return;
+        const v = want[k] ? want[k] + 'px' : '';
+        if (c.style[k] !== v) c.style[k] = v;
+      });
+    });
+  };
+  const schedule = () => { if (!pending) { pending = true; requestAnimationFrame(apply); } };
+  const start = () => {
+    schedule();
+    // 只在新增元素节点或 class 变化时重算；时钟等纯文本刷新不触发
+    new MutationObserver(ms => {
+      for (const m of ms) {
+        if (m.type === 'attributes') { schedule(); return; }
+        for (const n of m.addedNodes) if (n.nodeType === 1) { schedule(); return; }
+      }
+    }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
+    window.addEventListener('resize', schedule);
+  };
+  if (document.body) start(); else document.addEventListener('DOMContentLoaded', start);
+})();
 const $ = s => document.querySelector(s);
 const $$ = s => Array.from(document.querySelectorAll(s));
 const api = async (p, opt) => { const r = await fetch(p, opt); const j = await r.json(); if (j.error) throw new Error(j.error); return j; };
@@ -15,10 +84,15 @@ const BULL_TAGS = ['主力吸筹', '主力介入', '主力接力', '拉升阶段
 const BEAR_TAGS = ['主力派筹', '主力离场', '下跌阶段', '跌破支撑位', '触及压力位'];
 const tagCls = t => ['主力吸筹', '主力介入', '主力接力', '拉升阶段', '突破压力位'].includes(t) ? 'bull' : ['主力派筹', '主力离场', '下跌阶段', '跌破支撑位'].includes(t) ? 'bear' : 'warn';
 const tagsHtml = arr => `<div class="tags">${(arr || []).map(t => `<span class="tg ${tagCls(t)}">${esc(t)}</span>`).join('')}</div>`;
-const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const nz = v => (v == null ? -1e18 : v);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const charts = {};
 const chart = (id) => { const el = typeof id === 'string' ? document.getElementById(id) : id; let c = echarts.getInstanceByDom(el); if (!c) c = echarts.init(el, null, { renderer: 'canvas' }); return c; };
-window.addEventListener('resize', () => $$('.chart,[data-ec]').forEach(el => { const c = echarts.getInstanceByDom(el); c && c.resize(); }));
+let lastNarrow = window.innerWidth <= 600, rzT = null;
+window.addEventListener('resize', () => {
+  $$('.chart,[data-ec],#gauge').forEach(el => { const c = echarts.getInstanceByDom(el); c && c.resize(); });
+  clearTimeout(rzT); rzT = setTimeout(() => { const n = window.innerWidth <= 600; if (n !== lastNarrow) { lastNarrow = n; if (typeof D !== 'undefined' && D.sym && $('#detail').classList.contains('show')) drawPeriod(true); } }, 250);
+});
 
 const state = { page: 'home', home: null, settings: null, rankType: 'buy', phase: '', sort: null, rankRows: [], seenAlerts: new Set(), firstHome: true, bkKind: 'industry', bkKind2: 'industry', lhbSort: 'net' };
 
@@ -314,7 +388,7 @@ async function loadRank() {
 function drawRank() {
   const t = state.rankType, RANK_COLS = /opp|risk/.test(t) ? POT_COLS(t.endsWith('opp') ? 'opp' : 'risk') : RANK_COLS0;
   let rows = state.rankRows.slice();
-  if (state.sort) { const { k, d } = state.sort; rows.sort((a, b) => ((a[k] ?? -1e18) > (b[k] ?? -1e18) ? 1 : -1) * d); }
+  if (state.sort) { const { k, d } = state.sort; rows.sort((a, b) => (nz(a[k]) > nz(b[k]) ? 1 : -1) * d); }
   const tb = $('#rankTable');
   tb.innerHTML = `<thead><tr>${RANK_COLS.map(c => `<th class="${c.l ? 'l' : ''}" data-k="${c.k}">${c.t}${state.sort && state.sort.k === c.k ? `<span class="arr">${state.sort.d > 0 ? '▲' : '▼'}</span>` : ''}</th>`).join('')}</tr></thead>
   <tbody>${rows.length ? rows.map((x, i) => `<tr data-sym="${esc(x.symbol)}">${RANK_COLS.map(c => `<td class="${c.l ? 'l' : ''}">${c.f(x, i)}</td>`).join('')}</tr>`).join('') : `<tr><td colspan="${RANK_COLS.length}" class="empty-big l" style="text-align:center">${state.home && state.home.scan.status === 'running' ? '正在分析全市场…' : (/risk/.test(state.rankType) ? '当前没有处于高位且出现反转信号的标的（这是好事）' : /opp/.test(state.rankType) ? '当前没有达到分数线的低位机会' : '暂无符合条件的标的')}</td></tr>`}</tbody>`;
@@ -334,15 +408,97 @@ function drawLhb() {
   const r = state.lhb; if (!r) return;
   $('#lhbSub').textContent = `${r.date} · ${r.rows.length} 只上榜`;
   const k = state.lhbSort;
-  const rows = r.rows.slice().sort((a, b) => (b[k] ?? -1e18) - (a[k] ?? -1e18));
+  const rows = r.rows.slice().sort((a, b) => nz(b[k]) - nz(a[k]));
   $('#lhbTable').innerHTML = `<thead><tr><th class="l">#</th><th class="l">名称</th><th>收盘</th><th>涨跌幅</th><th>净买额</th><th>买入额</th><th>卖出额</th><th>净买占比</th><th>换手</th><th>评分</th><th class="l">主力/阶段</th><th class="l">上榜原因</th></tr></thead><tbody>` +
     rows.map((x, i) => `<tr data-sym="${esc(x.symbol)}"><td class="l">${i + 1}</td><td class="l nm"><b>${esc(x.name)}</b><span>${esc(x.code)}</span></td><td class="num">${f2(x.close)}</td>
     <td class="${cls(x.pct)} num">${pct(x.pct)}</td><td class="${cls(x.net)} num"><b>${yi(x.net)}</b></td><td class="up">${yi(x.buy)}</td><td class="down">${yi(x.sell)}</td>
     <td class="${cls(x.net_ratio)}">${pct(x.net_ratio)}</td><td>${f2(x.turnover)}%</td><td>${x.score == null ? '--' : `<span class="score ${scoreCls(x.score)}">${f2(x.score, 1)}</span>`}</td>
     <td class="l">${tagsHtml(x.phases)}</td><td class="l lbl" title="${esc(x.reasons)}" style="max-width:320px;overflow:hidden;text-overflow:ellipsis">${esc(x.explain || x.reasons)}</td></tr>`).join('') + '</tbody>';
-  $$('#lhbTable tbody tr').forEach(tr => tr.onclick = () => openDetail(tr.dataset.sym));
+  $$('#lhbTable tbody tr').forEach(tr => tr.onclick = () => openLhb(tr.dataset.sym, r.date));
 }
 $$('#lhbSeg a').forEach(a => a.onclick = () => { $$('#lhbSeg a').forEach(x => x.classList.toggle('on', x === a)); state.lhbSort = a.dataset.k; drawLhb(); });
+
+/* ---------- 龙虎榜明细 ---------- */
+const SEAT_KIND = { inst: ['机构', 'inst'], hk: ['北向', 'hk'], dept: ['营业部', 'dept'], other: ['其他', 'dept'] };
+const shortSeat = n => String(n || '').replace(/股份有限公司|有限责任公司|有限公司/g, ' ').replace(/证券营业部$/, '营业部').replace(/\s+/g, ' ').trim();
+const L = { sym: null, date: null, seq: 0 };
+async function openLhb(sym, date) {
+  L.sym = sym; L.date = date; const seq = ++L.seq;
+  const row = ((state.lhb && state.lhb.rows) || []).find(x => x.symbol === sym);
+  $('#lName').textContent = row ? row.name : sym; $('#lCode').textContent = row ? row.code : sym.slice(2);
+  $('#lDate').textContent = date || ''; $('#lClose').textContent = row ? f2(row.close) : '--';
+  $('#lPct').textContent = row ? pct(row.pct) : ''; $('#lPct').className = row ? cls(row.pct) : '';
+  $('#lStats').innerHTML = ''; $('#lBody').innerHTML = '<div class="empty">席位明细加载中…</div>';
+  $('#lhbd').classList.add('show'); $('#lBody').scrollTop = 0;
+  let r;
+  try { r = await api(`/api/lhb_detail?symbol=${encodeURIComponent(sym)}&date=${encodeURIComponent(date || '')}`); }
+  catch (e) { if (seq === L.seq) $('#lBody').innerHTML = `<div class="empty">加载失败：${esc(e.message)}</div>`; return; }
+  if (seq !== L.seq) return;
+  drawLhbDetail(r);
+}
+function seatRows(list, side) {
+  if (!list.length) return '<div class="empty sm">暂无数据</div>';
+  const mx = Math.max(...list.map(x => side === 'buy' ? x.buy : x.sell), 1);
+  return '<div class="seat hd"><i></i><div class="sn">席位</div><div class="sv">买入</div><div class="sv">卖出</div><div class="sv">净额</div></div>' + list.map((x, i) => {
+    const k = SEAT_KIND[x.kind] || SEAT_KIND.dept, v = side === 'buy' ? x.buy : x.sell;
+    return `<div class="seat"><i class="rk">${i + 1}</i>
+      <div class="sn" title="${esc(x.name)}"><span class="sk ${k[1]}">${k[0]}</span>${esc(shortSeat(x.name))}
+        <div class="sbar ${side}"><b style="width:${(v / mx * 100).toFixed(1)}%"></b></div></div>
+      <div class="sv"><em>买</em><span class="up">${yi(x.buy)}</span></div>
+      <div class="sv"><em>卖</em><span class="down">${yi(x.sell)}</span></div>
+      <div class="sv"><em>净</em><b class="${cls(x.net)}">${yi(x.net)}</b></div></div>`;
+  }).join('');
+}
+function drawLhbDetail(r) {
+  const row = r.row, h0 = (r.history || []).find(x => x.date === r.date);
+  const base = row || h0;
+  const nm = (row && row.name) || ((r.history || [])[0] || {}).name;
+  if (nm) $('#lName').textContent = nm;
+  $('#lCode').textContent = r.code; $('#lDate').textContent = r.date;
+  if (base) {
+    $('#lClose').textContent = f2(base.close); $('#lPct').textContent = pct(base.pct); $('#lPct').className = cls(base.pct);
+  }
+  const st = [];
+  if (row) st.push(['龙虎榜净买', `<em class="${cls(row.net)}">${yi(row.net)}</em>`], ['买入总额', `<em class="up">${yi(row.buy)}</em>`],
+    ['卖出总额', `<em class="down">${yi(row.sell)}</em>`], ['净买占比', `<em class="${cls(row.net_ratio)}">${pct(row.net_ratio)}</em>`],
+    ['换手', `<em>${f2(row.turnover)}%</em>`], ['成交额', `<em>${yi(row.amount)}</em>`]);
+  else if (h0) st.push(['龙虎榜净买', `<em class="${cls(h0.net)}">${yi(h0.net)}</em>`], ['买入总额', `<em class="up">${yi(h0.buy)}</em>`],
+    ['卖出总额', `<em class="down">${yi(h0.sell)}</em>`], ['换手', `<em>${f2(h0.turnover)}%</em>`], ['成交额', `<em>${yi(h0.amount)}</em>`]);
+  $('#lStats').innerHTML = st.map(([a, b]) => `<div>${a}${b}</div>`).join('');
+
+  let html = '';
+  const ex = (row && row.explain) || (h0 && h0.explain);
+  if (ex || r.score != null || (r.phases || []).length) {
+    html += `<div class="l-sum">${ex ? `<div class="l-ex">📌 ${esc(ex)}</div>` : ''}
+      ${r.score != null ? `<span class="score ${scoreCls(r.score)}">综合评分 ${f2(r.score, 1)}</span>` : ''}${tagsHtml(r.phases)}</div>`;
+  }
+  if (!(r.groups || []).length) {
+    html += `<div class="empty">该日席位明细暂未公布（交易所通常在收盘后 17:00~20:00 陆续披露），稍后再试。</div>`;
+  }
+  for (const g of r.groups || []) {
+    const t = g.total;
+    const chips = [
+      ['前五席位合计净买', t.net], ['机构净买', t.inst], ['北向净买', t.hk], ['营业部净买', t.dept],
+    ].map(([a, v]) => `<span class="chip">${a}<b class="${cls(v)}">${yi(v)}</b></span>`).join('') +
+      ((t.inst_n_buy || t.inst_n_sell) ? `<span class="chip">机构席位<b>${t.inst_n_buy} 买 / ${t.inst_n_sell} 卖</b></span>` : '');
+    html += `<section class="l-grp"><div class="l-reason">${esc(g.reason || '上榜')}</div><div class="chips">${chips}</div>
+      <div class="l-cols"><div class="l-col"><div class="l-ct up">买入金额最大的前 5 名</div>${seatRows(g.buy, 'buy')}</div>
+      <div class="l-col"><div class="l-ct down">卖出金额最大的前 5 名</div>${seatRows(g.sell, 'sell')}</div></div></section>`;
+  }
+  const hs = r.history || [];
+  if (hs.length) {
+    const wins = hs.filter(x => x.d1 != null), up1 = wins.filter(x => x.d1 > 0).length;
+    html += `<section class="l-grp"><div class="l-reason">近半年上榜记录 <span class="sub">${hs.length} 条${wins.length ? ` · 次日上涨 ${up1}/${wins.length}` : ''}</span></div>
+      <div class="tablewrap"><table class="tbl l-hist"><thead><tr><th class="l">日期</th><th class="l c-rs">上榜原因</th><th>涨跌幅</th><th>龙虎榜净买</th><th>次日</th><th>5日后</th><th class="c-10">10日后</th></tr></thead><tbody>${hs.map(x => `<tr class="${x.date === r.date ? 'cur' : ''}"><td class="l">${esc(x.date.slice(2))}<div class="rs">${esc(x.reason)}</div></td><td class="l lbl c-rs">${esc(x.reason)}</td>
+      <td class="${cls(x.pct)}">${pct(x.pct)}</td><td class="${cls(x.net)}">${yi(x.net)}</td><td class="${cls(x.d1)}">${pct(x.d1)}</td><td class="${cls(x.d5)}">${pct(x.d5)}</td><td class="${cls(x.d10)} c-10">${pct(x.d10)}</td></tr>`).join('')}</tbody></table></div>
+      <p class="hint">“次日/5日后/10日后”为上榜后复权收盘涨跌幅，仅供复盘参考，不构成投资建议。</p></section>`;
+  }
+  $('#lBody').innerHTML = html;
+}
+function closeLhb() { $('#lhbd').classList.remove('show'); L.seq++; }
+$('#lClose_').onclick = closeLhb;
+$('#lKline').onclick = () => { if (L.sym) openDetail(L.sym); };
+$('#lhbd').addEventListener('click', e => { if (e.target.id === 'lhbd') closeLhb(); });
 
 /* ===================== 板块 ===================== */
 async function loadBoards() {
@@ -404,8 +560,21 @@ async function openDetail(sym) {
 }
 function closeDetail() { $('#detail').classList.remove('show'); clearInterval(D.timer); }
 $('#dClose').onclick = closeDetail;
+window.eagleBack = () => {
+  if ($('#sugg').classList.contains('show')) { $('#sugg').classList.remove('show'); return true; }
+  if ($('#settings').classList.contains('show')) { $('#settings').classList.remove('show'); return true; }
+  if ($('#detail').classList.contains('show')) { closeDetail(); return true; }
+  if ($('#lhbd').classList.contains('show')) { closeLhb(); return true; }
+  if (state.page !== 'home') { go('home'); window.scrollTo(0, 0); return true; }
+  return false;
+};
 $('#detail').addEventListener('click', e => { if (e.target.id === 'detail') closeDetail(); });
-document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeDetail(); $('#settings').classList.remove('show'); } });
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape') return;
+  if ($('#settings').classList.contains('show')) $('#settings').classList.remove('show');
+  else if ($('#detail').classList.contains('show')) closeDetail();
+  else if ($('#lhbd').classList.contains('show')) closeLhb();
+});
 $$('#perSeg a').forEach(a => a.onclick = () => { $$('#perSeg a').forEach(x => x.classList.toggle('on', x === a)); D.per = a.dataset.p; drawPeriod(); });
 
 async function loadDetail(full) {
@@ -447,7 +616,8 @@ async function loadDetail(full) {
 }
 
 const AX = { axisLine: { lineStyle: { color: C.grid } }, axisLabel: { color: C.tx3, fontSize: 10 }, splitLine: { lineStyle: { color: C.grid } }, axisTick: { show: false } };
-const TT = { backgroundColor: 'rgba(23,33,58,.95)', borderColor: '#2b3b5e', textStyle: { color: '#e6ebf5', fontSize: 12 } };
+const TT = { confine: true, backgroundColor: 'rgba(23,33,58,.95)', borderColor: '#2b3b5e', textStyle: { color: '#e6ebf5', fontSize: 12 } };
+const narrow = () => window.innerWidth <= 600;
 
 async function drawPeriod(silent) {
   const sym = D.sym, per = D.per;
@@ -476,7 +646,7 @@ function drawMin(ch, d) {
   const idx = {}; times.forEach((t, i) => idx[t] = i);
   const price = new Array(times.length).fill(null), avg = new Array(times.length).fill(null), vol = new Array(times.length).fill(null);
   let lastP = pre;
-  pts.forEach(p => { const i = idx[p.t.slice(0, 5)] ?? (p.t.slice(0, 5) === '09:25' ? 0 : null); if (i == null) return; price[i] = p.price; avg[i] = p.avg; vol[i] = { value: p.vol, itemStyle: { color: p.price >= lastP ? C.up : C.dn } }; lastP = p.price; });
+  pts.forEach(p => { let i = idx[p.t.slice(0, 5)]; if (i == null) i = p.t.slice(0, 5) === '09:25' ? 0 : null; if (i == null) return; price[i] = p.price; avg[i] = p.avg; vol[i] = { value: p.vol, itemStyle: { color: p.price >= lastP ? C.up : C.dn } }; lastP = p.price; });
   const vals = pts.map(p => p.price).concat(pts.map(p => p.avg).filter(Boolean));
   let dev = Math.max(...vals.map(v => Math.abs(v - pre)), pre * 0.004);
   dev *= 1.08;
@@ -485,7 +655,7 @@ function drawMin(ch, d) {
     tooltip: { ...TT, trigger: 'axis', axisPointer: { type: 'cross', label: { backgroundColor: '#2b3b5e' } },
       formatter: ps => { const p = ps.find(x => x.seriesName === '价格'); const a = ps.find(x => x.seriesName === '均价'); const v = ps.find(x => x.seriesName === '成交量'); if (!p || p.value == null) return ps[0].axisValue;
         return `${ps[0].axisValue}<br>价格 <b class="${cls(p.value - pre)}">${f2(p.value, 3)}</b> <span class="${cls(p.value - pre)}">${pct((p.value / pre - 1) * 100)}</span><br>均价 ${f2(a && a.value, 3)}<br>成交 ${yi((v && v.value && v.value.value || v && v.value) / 100)}手`; } },
-    grid: [{ left: 62, right: 62, top: 16, height: '62%' }, { left: 62, right: 62, top: '74%', bottom: 26 }],
+    grid: (m => [{ left: m, right: m, top: 16, height: '62%' }, { left: m, right: m, top: '74%', bottom: 26 }])(narrow() ? 46 : 62),
     xAxis: [{ type: 'category', data: times, ...AX, axisLabel: { show: false }, splitLine: { show: false }, boundaryGap: false },
       { type: 'category', gridIndex: 1, data: times, ...AX, splitLine: { show: false }, boundaryGap: false, axisLabel: { color: C.tx3, fontSize: 10, interval: i => [0, 60, 120, 180, 240].includes(i), formatter: v => v === '11:30' ? '11:30/13:00' : v } }],
     yAxis: [{ type: 'value', min: pre - dev, max: pre + dev, interval: dev / 2, ...AX, axisLabel: { color: C.tx3, fontSize: 10, formatter: v => f2(v, pre < 10 ? 3 : 2) } },
@@ -518,12 +688,12 @@ function drawK(ch, d, keepZoom) {
   }
   const opt = {
     animation: false, axisPointer: { link: [{ xAxisIndex: 'all' }] },
-    legend: { top: 0, left: 62, textStyle: { color: C.tx2, fontSize: 11 }, itemWidth: 14, itemHeight: 2, data: ['MA5', 'MA10', 'MA20', 'MA60'] },
+    legend: { top: 0, left: narrow() ? 44 : 62, textStyle: { color: C.tx2, fontSize: 11 }, itemWidth: 14, itemHeight: 2, data: ['MA5', 'MA10', 'MA20', 'MA60'] },
     tooltip: { ...TT, trigger: 'axis', axisPointer: { type: 'cross', label: { backgroundColor: '#2b3b5e' } },
       formatter: ps => { const i = ps[0].dataIndex; const b = bars[i]; if (!b) return ''; const pc = i > 0 ? bars[i - 1].close : b.open; const ch = (b.close / pc - 1) * 100;
         return `<b>${b.date}</b><br>开 ${f2(b.open, 3)}　收 <b class="${cls(ch)}">${f2(b.close, 3)}</b><br>高 ${f2(b.high, 3)}　低 ${f2(b.low, 3)}<br>涨跌 <span class="${cls(ch)}">${pct(ch)}</span>　振幅 ${pct((b.high - b.low) / pc * 100)}<br>成交 ${yi(b.vol / 100)}手${b.amount ? ' · ' + yi(b.amount) : ''}<br>` +
           ['ma5', 'ma10', 'ma20', 'ma60'].map(m => `${m.toUpperCase()} ${f2(ind[m] && ind[m][i], 2)}`).join('　') + `<br>DIF ${f2(ind.dif && ind.dif[i], 3)} DEA ${f2(ind.dea && ind.dea[i], 3)}`; } },
-    grid: [{ left: 62, right: 20, top: 24, height: '54%' }, { left: 62, right: 20, top: '64%', height: '12%' }, { left: 62, right: 20, top: '79%', bottom: 50 }],
+    grid: (m => [{ left: m, right: 12, top: 24, height: '54%' }, { left: m, right: 12, top: '64%', height: '12%' }, { left: m, right: 12, top: '79%', bottom: 50 }])(narrow() ? 46 : 62),
     xAxis: [0, 1, 2].map(g => ({ type: 'category', gridIndex: g, data: dates, ...AX, axisLabel: { show: g === 2, color: C.tx3, fontSize: 10 }, splitLine: { show: false }, boundaryGap: true })),
     yAxis: [{ scale: true, ...AX, splitNumber: 5 }, { gridIndex: 1, ...AX, splitNumber: 1, axisLabel: { color: C.tx3, fontSize: 10, formatter: v => yi(v / 100) } }, { gridIndex: 2, ...AX, splitNumber: 2, axisLabel: { color: C.tx3, fontSize: 10, formatter: v => f2(v, 2) } }],
     dataZoom: [{ type: 'inside', xAxisIndex: [0, 1, 2], start, end: 100 }, { type: 'slider', xAxisIndex: [0, 1, 2], start, end: 100, bottom: 4, height: 16, borderColor: C.grid, backgroundColor: 'transparent', fillerColor: 'rgba(76,141,255,.15)', dataBackground: { lineStyle: { color: '#3b4a70' }, areaStyle: { color: '#1d2843' } }, textStyle: { color: C.tx3 }, handleStyle: { color: '#3b4a70' } }],

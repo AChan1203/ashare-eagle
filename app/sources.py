@@ -391,6 +391,94 @@ def lhb(days_back=10):
     return last, rows
 
 
+_EM_DC = "https://datacenter-web.eastmoney.com/api/data/v1/get"
+
+
+def _em_rows(report, flt, sort_col, page_size=100, columns="ALL"):
+    txt = get(_EM_DC, referer="https://data.eastmoney.com/", timeout=12,
+              params=dict(reportName=report, columns=columns, source="WEB", client="WEB", pageSize=page_size,
+                          pageNumber=1, sortColumns=sort_col, sortTypes="-1", filter=flt))
+    j = json.loads(txt)
+    return ((j.get("result") or {}).get("data")) or []
+
+
+def seat_kind(name):
+    n = name or ""
+    if "机构专用" in n:
+        return "inst"
+    if "沪股通" in n or "深股通" in n:
+        return "hk"
+    if "自然人" in n or "其他" == n.strip():
+        return "other"
+    return "dept"
+
+
+def lhb_detail(code, date):
+    """单只股票某日龙虎榜明细：按上榜原因分组的买入/卖出前五席位。code 为 6 位数字，date 为 YYYY-MM-DD。"""
+    flt = f"(TRADE_DATE='{date}')(SECURITY_CODE=\"{code}\")"
+    with ThreadPoolExecutor(2) as ex:
+        fb = ex.submit(_em_rows, "RPT_BILLBOARD_DAILYDETAILSBUY", flt, "BUY")
+        fs = ex.submit(_em_rows, "RPT_BILLBOARD_DAILYDETAILSSELL", flt, "SELL")
+        buys, sells = fb.result(), fs.result()
+    groups = {}
+
+    def seat(d):
+        b, s = fnum(d.get("BUY"), 0.0), fnum(d.get("SELL"), 0.0)
+        nm = d.get("OPERATEDEPT_NAME") or "--"
+        return dict(name=nm, kind=seat_kind(nm), buy=b, sell=s, net=b - s)
+
+    for side, data in (("buy", buys), ("sell", sells)):
+        for d in data:
+            g = groups.setdefault(d.get("EXPLANATION") or "", dict(reason=d.get("EXPLANATION") or "", buy=[], sell=[]))
+            g[side].append(seat(d))
+    out = []
+    for g in groups.values():
+        g["buy"].sort(key=lambda x: -x["buy"])
+        g["sell"].sort(key=lambda x: -x["sell"])
+        g["buy"], g["sell"] = g["buy"][:5], g["sell"][:5]
+        # 同一席位可能同时出现在买入、卖出前五，合计时去重
+        uniq = {}
+        for x in g["buy"] + g["sell"]:
+            uniq[(x["name"], round(x["buy"]), round(x["sell"]))] = x
+        tot = dict(buy=0.0, sell=0.0, inst=0.0, hk=0.0, dept=0.0, inst_n_buy=0, inst_n_sell=0)
+        for x in uniq.values():
+            tot["buy"] += x["buy"]
+            tot["sell"] += x["sell"]
+            k = x["kind"] if x["kind"] in ("inst", "hk") else "dept"
+            tot[k] += x["net"]
+            if x["kind"] == "inst":
+                tot["inst_n_buy" if x["net"] > 0 else "inst_n_sell"] += 1
+        tot["net"] = tot["buy"] - tot["sell"]
+        g["total"] = tot
+        out.append(g)
+    return out
+
+
+def lhb_history(code, days=180):
+    """个股近 days 天的上榜记录（含上榜后 1/5 日涨跌幅）。"""
+    start = (dt.date.today() - dt.timedelta(days=days)).isoformat()
+    data = _em_rows("RPT_DAILYBILLBOARD_DETAILSNEW", f"(SECURITY_CODE=\"{code}\")(TRADE_DATE>='{start}')",
+                    "TRADE_DATE", 60,
+                    "TRADE_DATE,SECURITY_NAME_ABBR,EXPLANATION,EXPLAIN,CLOSE_PRICE,CHANGE_RATE,BILLBOARD_NET_AMT,BILLBOARD_BUY_AMT,"
+                    "BILLBOARD_SELL_AMT,TURNOVERRATE,DEAL_AMOUNT_RATIO,ACCUM_AMOUNT,FREE_MARKET_CAP,"
+                    "D1_CLOSE_ADJCHRATE,D5_CLOSE_ADJCHRATE,D10_CLOSE_ADJCHRATE")
+    out, seen = [], set()
+    for d in data:
+        k = (d["TRADE_DATE"][:10], d.get("EXPLANATION"))
+        if k in seen:
+            continue
+        seen.add(k)
+        out.append(dict(date=k[0], name=d.get("SECURITY_NAME_ABBR") or "", reason=d.get("EXPLANATION") or "", explain=d.get("EXPLAIN") or "",
+                        close=fnum(d.get("CLOSE_PRICE")), pct=fnum(d.get("CHANGE_RATE")),
+                        net=fnum(d.get("BILLBOARD_NET_AMT"), 0.0), buy=fnum(d.get("BILLBOARD_BUY_AMT"), 0.0),
+                        sell=fnum(d.get("BILLBOARD_SELL_AMT"), 0.0), turnover=fnum(d.get("TURNOVERRATE")),
+                        deal_ratio=fnum(d.get("DEAL_AMOUNT_RATIO")), amount=fnum(d.get("ACCUM_AMOUNT")),
+                        float_cap=fnum(d.get("FREE_MARKET_CAP")), d1=fnum(d.get("D1_CLOSE_ADJCHRATE")),
+                        d5=fnum(d.get("D5_CLOSE_ADJCHRATE")), d10=fnum(d.get("D10_CLOSE_ADJCHRATE"))))
+    out.sort(key=lambda x: x["date"], reverse=True)
+    return out
+
+
 # ───────────────────────── 搜索 ─────────────────────────
 def suggest(key):
     try:

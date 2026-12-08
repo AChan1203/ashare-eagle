@@ -202,6 +202,22 @@ class Hub:
     def lhb(self):
         return self.ttl.get("lhb", 1800, lambda: S.lhb(12))
 
+    def lhb_detail(self, code, date):
+        # 历史日期的席位数据不会再变，盘后当日数据可能在 17~20 点陆续补全，故短缓存
+        today = dt.date.today().isoformat()
+        ttl = 600 if date >= today else 6 * 3600
+        key = f"lhbd_{code}_{date}"
+        self._trim_ttl("lhbd_", 300)
+        return self.ttl.get(key, ttl, lambda: dict(groups=S.lhb_detail(code, date),
+                                                   history=S.lhb_history(code, 180)))
+
+    def _trim_ttl(self, prefix, cap):
+        ks = [k for k in list(self.ttl.store) if k.startswith(prefix)]
+        if len(ks) > cap:
+            ks.sort(key=lambda k: self.ttl.store.get(k, (0,))[0])
+            for k in ks[:len(ks) - cap]:
+                self.ttl.store.pop(k, None)
+
     # ─────────── 市场宽度 ───────────
     def breadth(self):
         snap = self.snapshot()
