@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# PyInstaller 产物
+build/
+dist/
+*.spec
+
+# 运行时数据 / 缓存 / 日志
+*.log
+*.pkl
+*.pkl.gz
+*.npy
+cache/
+settings.json
+
+# 本地调试草稿（不入库）
+probes/
+
+# 打包发布
+release/
+*.zip
+
+# 系统 / 编辑器
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

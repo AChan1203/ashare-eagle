@@ -1,0 +1,8 @@
+requests>=2.31
+numpy>=1.26
+pywebview>=5.0        # 原生窗口（WebView2）；缺失时自动退回 Edge --app / 默认浏览器
+pythonnet>=3.0        # pywebview 在 Windows 上的依赖
+
+# 仅打包需要
+pyinstaller>=6.0
+Pillow>=10.0          # build.py 生成图标

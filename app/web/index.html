@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>鹰眼 · A股看盘选股</title>
+<link rel="stylesheet" href="style.css">
+<script src="echarts.min.js"></script>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <svg viewBox="0 0 32 32" class="logo"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff6a5b"/><stop offset="1" stop-color="#f5b041"/></linearGradient></defs><path d="M3 22 L11 13 L16 18 L28 6" fill="none" stroke="url(#lg)" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="28" cy="6" r="2.6" fill="#f5b041"/><path d="M3 27 H29" stroke="#2b3a5c" stroke-width="2" stroke-linecap="round"/></svg>
+    <div><b>鹰眼</b><span>A股看盘 · 智能选股</span></div>
+  </div>
+  <nav class="tabs" id="tabs">
+    <a data-page="home" class="active">总览</a>
+    <a data-page="buy">推荐买入</a>
+    <a data-page="sell">卖出预警</a>
+    <a data-page="etf">ETF 精选</a>
+    <a data-page="opp">潜在机会</a>
+    <a data-page="risk">潜在风险</a>
+    <a data-page="lhb">龙虎榜</a>
+    <a data-page="boards">板块</a>
+  </nav>
+  <div class="search">
+    <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="M20 20l-4-4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+    <input id="q" placeholder="代码 / 名称 / 拼音，如 600519、茅台、gzmt" autocomplete="off">
+    <div class="sugg" id="sugg"></div>
+  </div>
+  <div class="clock">
+    <div id="clock">--:--:--</div>
+    <div id="mstatus" class="pill">--</div>
+  </div>
+  <button class="btn ghost icon" id="btnSettings" title="设置"><svg viewBox="0 0 24 24"><path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z" fill="none" stroke="currentColor" stroke-width="2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></button>
+</header>
+
+<div class="scanbar" id="scanbar">
+  <div class="scaninfo"><span class="dot" id="scanDot"></span><span id="scanMsg">准备中…</span></div>
+  <div class="progress"><i id="scanProg"></i></div>
+  <div class="scanmeta" id="scanMeta"></div>
+  <label class="sw"><input type="checkbox" id="swST"><span></span>含ST</label>
+  <label class="sw"><input type="checkbox" id="swNew"><span></span>含新股</label>
+  <button class="btn primary sm" id="btnScan"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>立即分析</button>
+</div>
+
+<main>
+<!-- ===================== 首页 ===================== -->
+<section class="page active" id="page-home">
+  <div class="grid idx-row" id="indexCards"></div>
+
+  <div class="grid row2">
+    <div class="card" id="turnoverCard">
+      <div class="card-h"><h3>两市成交额</h3><span class="sub" id="tvSub"></span></div>
+      <div class="tv-main">
+        <div><div class="big" id="tvAmt">--</div><div class="lbl">当前成交额</div></div>
+        <div><div class="mid" id="tvDiff">--</div><div class="lbl" id="tvDiffLbl">较昨日同时段</div></div>
+        <div><div class="mid gold" id="tvPred">--</div><div class="lbl" id="tvPredLbl">预测全天</div></div>
+      </div>
+      <div class="chart" id="tvChart" style="height:150px"></div>
+    </div>
+
+    <div class="card" id="breadthCard">
+      <div class="card-h"><h3>涨跌分布</h3><span class="sub" id="brSub"></span></div>
+      <div class="br-nums">
+        <div class="up"><b id="brUp">-</b><span>上涨</span></div>
+        <div class="down"><b id="brDown">-</b><span>下跌</span></div>
+        <div class="up lim"><b id="brZt">-</b><span>涨停</span></div>
+        <div class="down lim"><b id="brDt">-</b><span>跌停</span></div>
+        <div class="flat"><b id="brFlat">-</b><span>平盘</span></div>
+      </div>
+      <div class="ratio"><i class="u" id="brBarU"></i><i class="f" id="brBarF"></i><i class="d" id="brBarD"></i></div>
+      <div class="chart" id="distChart" style="height:178px"></div>
+    </div>
+
+    <div class="card alerts" id="alertCard">
+      <div class="card-h"><h3><span class="pulse"></span>主力信号 · 指数放量监控</h3><span class="sub">近15分钟成交量 对比近5日同时段 · 每分钟检测</span></div>
+      <div id="watchList" class="watch"></div>
+      <div class="alert-log" id="alertLog"></div>
+    </div>
+  </div>
+
+  <div class="grid row3">
+    <div class="card">
+      <div class="card-h"><h3>板块热度</h3>
+        <div class="seg" id="bkSeg"><a data-k="industry" class="on">行业</a><a data-k="concept">概念</a></div>
+      </div>
+      <div class="boards2">
+        <div><div class="bh up">热门 TOP 6</div><div id="bkHot"></div></div>
+        <div><div class="bh down">冷门 TOP 6</div><div id="bkCold"></div></div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-h"><h3>推荐排行</h3><span class="sub" id="recSub"></span><a class="more" data-goto="buy">完整榜单 ›</a></div>
+      <div id="recList" class="rec"></div>
+    </div>
+  </div>
+
+  <div class="grid row4">
+    <div class="card">
+      <div class="card-h"><h3>潜在机会</h3><span class="sub">低位 · 止跌 · 有望上行</span><a class="more" data-goto="opp">完整榜单 ›</a></div>
+      <div id="oppList" class="plist"></div>
+    </div>
+    <div class="card">
+      <div class="card-h"><h3>潜在风险</h3><span class="sub">高位 · 透支 · 反转迹象</span><a class="more" data-goto="risk">完整榜单 ›</a></div>
+      <div id="riskList" class="plist"></div>
+    </div>
+  </div>
+</section>
+
+<!-- ===================== 排行 ===================== -->
+<section class="page" id="page-rank">
+  <div class="card">
+    <div class="card-h">
+      <h3 id="rankTitle">推荐买入</h3><span class="sub" id="rankSub"></span>
+      <div class="chips" id="phaseChips"></div>
+    </div>
+    <div class="pnote" id="rankNote" style="display:none"></div>
+    <div class="tablewrap"><table class="tbl" id="rankTable"></table></div>
+  </div>
+</section>
+
+<!-- ===================== 龙虎榜 ===================== -->
+<section class="page" id="page-lhb">
+  <div class="card">
+    <div class="card-h"><h3>龙虎榜</h3><span class="sub" id="lhbSub"></span>
+      <div class="seg" id="lhbSeg"><a data-k="net" class="on">净买额</a><a data-k="pct">涨跌幅</a><a data-k="score">综合评分</a></div>
+    </div>
+    <div class="tablewrap"><table class="tbl" id="lhbTable"></table></div>
+  </div>
+</section>
+
+<!-- ===================== 板块 ===================== -->
+<section class="page" id="page-boards">
+  <div class="grid boards-page">
+    <div class="card">
+      <div class="card-h"><h3>板块涨幅</h3><div class="seg" id="bkSeg2"><a data-k="industry" class="on">行业</a><a data-k="concept">概念</a></div></div>
+      <div class="tablewrap tall"><table class="tbl" id="bkTable"></table></div>
+    </div>
+    <div class="card">
+      <div class="card-h"><h3 id="bmTitle">成分股</h3><span class="sub">点击左侧板块查看</span></div>
+      <div class="tablewrap tall"><table class="tbl" id="bmTable"></table></div>
+    </div>
+  </div>
+</section>
+</main>
+
+<!-- ===================== 个股详情 ===================== -->
+<div class="modal" id="detail">
+  <div class="sheet">
+    <div class="d-head">
+      <div class="d-title"><b id="dName">--</b><span id="dCode"></span><span class="tag" id="dInd"></span></div>
+      <div class="d-price"><b id="dPrice">--</b><span id="dChg"></span></div>
+      <div class="d-stats" id="dStats"></div>
+      <button class="btn ghost icon close" id="dClose">✕</button>
+    </div>
+    <div class="d-body">
+      <div class="d-chart">
+        <div class="seg" id="perSeg">
+          <a data-p="min" class="on">分时</a><a data-p="day">日K</a><a data-p="week">周K</a><a data-p="month">月K</a><a data-p="60">60分</a><a data-p="30">30分</a><a data-p="5">5分</a>
+        </div>
+        <div id="dChart" class="chart"></div>
+      </div>
+      <aside class="d-side">
+        <div class="score-box">
+          <div id="gauge" style="height:150px"></div>
+          <div class="verdict" id="dVerdict"></div>
+        </div>
+        <div id="dParts" class="parts"></div>
+        <div class="phases" id="dPhases"></div>
+        <div class="sr" id="dSR"></div>
+        <div class="sig-title">信号明细</div>
+        <div class="signals" id="dSignals"></div>
+        <div class="book" id="dBook"></div>
+      </aside>
+    </div>
+  </div>
+</div>
+
+<!-- ===================== 设置 ===================== -->
+<div class="drawer" id="settings">
+  <div class="panel">
+    <div class="card-h"><h3>分析设置</h3><button class="btn ghost icon" id="sClose">✕</button></div>
+    <div class="form">
+      <label class="row"><span>包含 ST / *ST 股票</span><label class="sw"><input type="checkbox" id="sST"><span></span></label></label>
+      <label class="row"><span>包含上市不足 5 日新股</span><label class="sw"><input type="checkbox" id="sNew"><span></span></label></label>
+      <label class="row"><span>分析 ETF</span><label class="sw"><input type="checkbox" id="sEtf"><span></span></label></label>
+      <label class="row"><span>ETF 最低成交额（万元）</span><input type="number" id="sEtfAmt" min="0" step="500"></label>
+      <label class="row"><span>自动分析间隔（分钟）</span><input type="number" id="sInterval" min="5" max="120"></label>
+      <label class="row"><span>指数放量报警倍数</span><input type="number" id="sRatio" min="1.2" max="5" step="0.1"></label>
+      <div class="wt-title">评分权重</div>
+      <div id="sWeights"></div>
+      <p class="hint">评分 = 50 + 50 × Σ(维度得分 × 权重) / Σ权重 + 板块/龙虎榜加成，范围 0~100。≥65 偏多，≤35 偏空。</p>
+      <div class="actions"><button class="btn ghost" id="sReset">恢复默认</button><button class="btn primary" id="sSave">保存并重新分析</button></div>
+    </div>
+    <div class="about">
+      <b>说明</b>
+      <p>行情来自新浪财经（主）与东方财富（龙虎榜/备用）。全市场个股与 ETF 每 15 分钟自动分析一次，可随时手动刷新。指标体系融合 MA/MACD/KDJ/RSI/BOLL/CCI/DMI/OBV/MFI/CMF、量能异动 Z-Score、K 线形态（吞没、锤子、启明/黄昏星、三兵三鸦、缺口）与选股策略（海龟突破、平台突破、停机坪、回踩年线），并识别威科夫式主力吸筹/派发阶段。</p>
+      <p class="warn">本软件仅供学习研究，不构成任何投资建议。股市有风险，投资需谨慎。</p>
+    </div>
+  </div>
+</div>
+
+<div id="toasts"></div>
+<script src="app.js"></script>
+</body>
+</html>
